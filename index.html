@@ -1,48 +1,58 @@
- <!DOCTYPE html>
+
+<!DOCTYPE html>
 <html lang="tr">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GameVoice AI 2.0</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GameVoice AI 3.0</title>
 <style>
-body {
-  background:#090f1c;
-  color:white;
-  font-family:Arial,sans-serif;
-  text-align:center;
-  padding:20px;
+body{
+background:#090f1c;
+color:white;
+font-family:Arial,sans-serif;
+text-align:center;
+padding:20px;
 }
-h1 {color:#38bdf8;}
-.panel {
-  background:#172235;
-  border-radius:18px;
-  padding:20px;
-  margin:16px 0;
+h1{color:#38bdf8}
+.panel{
+background:#172235;
+border-radius:18px;
+padding:20px;
+margin:16px 0;
 }
-button {
-  background:#0284c7;
-  color:white;
-  border:0;
-  border-radius:12px;
-  padding:16px;
-  font-size:17px;
-  margin:5px;
+button,select{
+background:#0284c7;
+color:white;
+border:0;
+border-radius:12px;
+padding:15px;
+font-size:16px;
+margin:5px;
+max-width:95%;
 }
-small {color:#94a3b8;}
+small{color:#aab7ca}
 </style>
 </head>
 <body>
 
-<h1>🎮 GameVoice AI</h1>
-<small>VERSION 2.0 — Play Beyond Language</small>
+<h1>🎮 GameVoice AI 3.0</h1>
+<p>Play Beyond Language</p>
 
 <div class="panel">
 🇬🇧 İngilizce → 🇹🇷 Türkçe
 </div>
 
-<button onclick="start()">🎙️ Başlat</button>
-<button onclick="stop()">⏹ Durdur</button>
+<div class="panel">
+<p>Türkçe ses seçimi</p>
+<select id="voice">
+<option value="">Varsayılan Türkçe ses</option>
+</select>
+<br>
 <button onclick="testVoice()">🔊 Ses testi</button>
+</div>
+
+<button onclick="start()">🎙 Başlat</button>
+<button onclick="stop()">⏹ Durdur</button>
 
 <p id="status">Çeviriye hazır</p>
 
@@ -54,177 +64,164 @@ small {color:#94a3b8;}
 <div class="panel">
 <small>Türkçe çeviri</small>
 <p id="translated">Bekleniyor...</p>
-<button onclick="replay()">🔊 Tekrar seslendir</button>
 </div>
 
 <script>
-const synth = window.speechSynthesis;
-const SR = window.SpeechRecognition ||
+const SR=window.SpeechRecognition ||
 window.webkitSpeechRecognition;
 
+let active=false;
+let busy=false;
 let recognition;
-let active = false;
-let listening = false;
-let busy = false;
-let lastText = "";
-let generation = 0;
-let utterance;
+let listening=false;
+let session=0;
+let voices=[];
 
-function status(text) {
-  document.getElementById("status").textContent = text;
+const el=id=>document.getElementById(id);
+const status=t=>el("status").textContent=t;
+
+function loadVoices(){
+voices=speechSynthesis.getVoices()
+.filter(v=>v.lang.toLowerCase().startsWith("tr"));
+const selected=el("voice").value;
+el("voice").replaceChildren(
+new Option("Varsayılan Türkçe ses","")
+);
+voices.forEach((v,i)=>{
+el("voice").add(new Option(v.name,String(i)));
+});
+el("voice").value=selected;
 }
 
-function listen() {
-  if (!active || busy || listening) return;
-  try {
-    recognition.start();
-    listening = true;
-  } catch(e) {
-    status("Mikrofon hatası: " + e.message);
-  }
+loadVoices();
+speechSynthesis.onvoiceschanged=loadVoices;
+
+function speak(text,done){
+const u=new SpeechSynthesisUtterance(text);
+u.lang="tr-TR";
+u.rate=1.12;
+const i=el("voice").value;
+if(i!=="" && voices[Number(i)]){
+u.voice=voices[Number(i)];
+}
+u.onend=done;
+u.onerror=()=>{
+status("Seslendirme hatası");
+done();
+};
+speechSynthesis.speak(u);
 }
 
-function speak(text) {
-  if (!synth) {
-    status("Seslendirme desteklenmiyor.");
-    return;
-  }
-
-  const id = ++generation;
-  busy = true;
-  if (recognition && listening) {
-    recognition.abort();
-  }
-
-  synth.cancel();
-  synth.resume();
-
-  utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = "tr-TR";
-  utterance.rate = 0.95;
-  utterance.volume = 1;
-
-  const voice = synth.getVoices().find(
-    v => v.lang.toLowerCase().startsWith("tr")
-  );
-  if (voice) utterance.voice = voice;
-
-  utterance.onstart = () => {
-    status("🔊 Türkçe seslendiriliyor...");
-  };
-
-  utterance.onend = () => {
-    if (id !== generation) return;
-    busy = false;
-    status(active ? "🎙️ Dinleniyor..." : "Hazır");
-    listen();
-  };
-
-  utterance.onerror = e => {
-    if (id !== generation) return;
-    busy = false;
-    status("Ses hatası: " + e.error);
-  };
-
-  synth.speak(utterance);
+function testVoice(){
+stop();
+speak("GameVoice AI ses testi başarılı.",()=>{});
 }
 
-function testVoice() {
-  speak("Merhaba. GameVoice yapay zeka ses testi.");
+function listen(){
+if(!active || busy || listening)return;
+try{
+recognition.start();
+listening=true;
+status("🎙 Dinleniyor...");
+}catch(e){
+status("Mikrofon başlatılamadı");
+active=false;
+}
 }
 
-function replay() {
-  if (lastText) speak(lastText);
+function start(){
+if(!SR){
+status("Safari üzerinden açmayı deneyin.");
+return;
+}
+stop();
+const current=++session;
+active=true;
+
+recognition=new SR();
+recognition.lang="en-US";
+recognition.continuous=false;
+recognition.interimResults=true;
+
+recognition.onresult=async e=>{
+if(current!==session || busy)return;
+let text="";
+let finalText="";
+for(let i=e.resultIndex;i<e.results.length;i++){
+text+=e.results[i][0].transcript+" ";
+if(e.results[i].isFinal){
+finalText+=e.results[i][0].transcript+" ";
+}
+}
+el("original").textContent=text.trim();
+if(!finalText.trim())return;
+
+busy=true;
+recognition.stop();
+status("⚡ Çevriliyor...");
+
+try{
+const url="https://api.mymemory.translated.net/get?q="+
+encodeURIComponent(finalText.trim())+
+"&langpair=en%7Ctr";
+
+const r=await fetch(url);
+const data=await r.json();
+
+if(current!==session)return;
+if(!r.ok || Number(data.responseStatus)!==200){
+throw new Error("Çeviri servisi hatası");
 }
 
-function start() {
-  if (!SR) {
-    status("Safari konuşma tanımayı desteklemiyor.");
-    return;
-  }
-  if (active) return;
+const decoder=document.createElement("textarea");
+decoder.innerHTML=data.responseData.translatedText;
+const tr=decoder.value.replace(/\s+/g," ").trim();
 
-  recognition = new SR();
-  recognition.lang = "en-US";
-  recognition.continuous = false;
-  recognition.interimResults = false;
+el("translated").textContent=tr;
+status("🔊 Türkçe seslendiriliyor...");
 
-  recognition.onstart = () => {
-    listening = true;
-    status("🎙️ Dinleniyor...");
-  };
+speak(tr,()=>{
+if(current!==session)return;
+busy=false;
+if(active)listen();
+});
 
-  recognition.onend = () => {
-    listening = false;
-    if (active && !busy) {
-      setTimeout(listen, 350);
-    }
-  };
+}catch(e){
+if(current!==session)return;
+busy=false;
+status("Çeviri hatası. Tekrar başlatın.");
+active=false;
+}
+};
 
-  recognition.onerror = e => {
-    if (e.error === "aborted") return;
-    status("Mikrofon: " + e.error);
-    if (e.error !== "no-speech") active = false;
-  };
+recognition.onend=()=>{
+if(current!==session)return;
+listening=false;
+if(active && !busy){
+setTimeout(listen,150);
+}
+};
 
-  recognition.onresult = async e => {
-    if (!active || busy) return;
-    busy = true;
-    const id = ++generation;
-    const text = e.results[0][0].transcript;
+recognition.onerror=e=>{
+if(current!==session)return;
+if(e.error==="no-speech" || e.error==="aborted")return;
+active=false;
+status("Mikrofon hatası: "+e.error);
+};
 
-    document.getElementById("original")
-      .textContent = text;
-
-    status("Çevriliyor...");
-
-    try {
-      const url =
-        "https://api.mymemory.translated.net/get?q=" +
-        encodeURIComponent(text) +
-        "&langpair=en%7Ctr";
-
-      const response = await fetch(url);
-      const data = await response.json();
-
-      if (id !== generation || !active) return;
-      if (!response.ok ||
-          Number(data.responseStatus) !== 200) {
-        throw new Error("Çeviri servisi hatası");
-      }
-
-      const raw = data.responseData.translatedText;
-      const parser = new DOMParser();
-      const decoded = parser.parseFromString(
-        raw, "text/html"
-      ).body.textContent;
-
-      lastText = decoded.replace(/\s+/g," ").trim();
-
-      document.getElementById("translated")
-        .textContent = lastText;
-
-      speak(lastText);
-
-    } catch(e) {
-      if (id !== generation) return;
-      busy = false;
-      status("Çeviri hatası: " + e.message);
-      listen();
-    }
-  };
-
-  active = true;
-  listen();
+listen();
 }
 
-function stop() {
-  active = false;
-  busy = false;
-  generation++;
-  if (recognition) recognition.abort();
-  if (synth) synth.cancel();
-  status("Durduruldu");
+function stop(){
+session++;
+active=false;
+busy=false;
+listening=false;
+if(recognition){
+try{recognition.abort()}catch(e){}
+}
+speechSynthesis.cancel();
+status("Durduruldu");
 }
 </script>
 </body>
