@@ -1,0 +1,167 @@
+ 
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GameVoice AI</title>
+<style>
+body {
+ background:#090f1c;
+ color:white;
+ font-family:Arial,sans-serif;
+ text-align:center;
+ padding:24px;
+}
+h1 {color:#38bdf8;}
+.panel {
+ background:#172235;
+ border-radius:18px;
+ padding:20px;
+ margin:16px 0;
+}
+button {
+ background:#0284c7;
+ color:white;
+ border:0;
+ padding:16px;
+ border-radius:14px;
+ font-size:17px;
+ margin:6px;
+}
+small {color:#a5b4c8;}
+</style>
+</head>
+<body>
+
+<h1>🎮 GameVoice AI</h1>
+<small>Play Beyond Language</small>
+
+<div class="panel">
+🇬🇧 İngilizce → 🇹🇷 Türkçe
+</div>
+
+<button onclick="start()">🎙️ Başlat</button>
+<button onclick="stop()">⏹ Durdur</button>
+
+<p id="status">Çeviriye hazır</p>
+
+<div class="panel">
+<small>Orijinal konuşma</small>
+<p id="original">Bekleniyor...</p>
+</div>
+
+<div class="panel">
+<small>Türkçe çeviri</small>
+<p id="translated">Bekleniyor...</p>
+</div>
+
+<script>
+const SR = window.SpeechRecognition ||
+window.webkitSpeechRecognition;
+
+let recognition;
+let active = false;
+let listening = false;
+let busy = false;
+
+const status = document.getElementById("status");
+
+function listen(){
+ if(!active || busy || listening) return;
+ try {
+  recognition.start();
+  listening = true;
+ } catch(e){
+  status.textContent = "Tekrar başlatmayı dene.";
+  active = false;
+ }
+}
+
+function start(){
+ if(active) return;
+ if(!SR){
+  status.textContent = "Tarayıcı ses tanımayı desteklemiyor.";
+  return;
+ }
+ recognition = new SR();
+ recognition.lang = "en-US";
+ recognition.continuous = false;
+ recognition.interimResults = false;
+ active = true;
+
+ recognition.onstart = () => {
+  status.textContent = "🎙️ Dinleniyor...";
+ };
+
+ recognition.onend = () => {
+  listening = false;
+  if(active && !busy) setTimeout(listen,500);
+ };
+
+ recognition.onerror = e => {
+  if(e.error !== "no-speech"){
+   active = false;
+   status.textContent = "Mikrofon hatası: " + e.error;
+  }
+ };
+
+ recognition.onresult = async e => {
+  if(!active || busy) return;
+  busy = true;
+  recognition.stop();
+
+  const text = e.results[0][0].transcript;
+  document.getElementById("original").textContent = text;
+  status.textContent = "Çevriliyor...";
+
+  try {
+   const url =
+   "https://api.mymemory.translated.net/get?q=" +
+   encodeURIComponent(text) +
+   "&langpair=en%7Ctr";
+
+   const response = await fetch(url);
+   const data = await response.json();
+
+   if(!response.ok || Number(data.responseStatus)!==200)
+    throw new Error("Çeviri servisi hatası");
+
+   if(!active) return;
+
+   const tr = data.responseData.translatedText;
+   document.getElementById("translated").textContent = tr;
+
+   const voice = new SpeechSynthesisUtterance(tr);
+   voice.lang = "tr-TR";
+   voice.rate = 1;
+
+   voice.onend = voice.onerror = () => {
+    busy = false;
+    if(active) setTimeout(listen,400);
+   };
+
+   status.textContent = "🔊 Türkçe seslendiriliyor...";
+   speechSynthesis.speak(voice);
+
+  } catch(error){
+   status.textContent = "Çeviri başarısız. İnterneti veya servis limitini kontrol et.";
+   active = false;
+   busy = false;
+  }
+ };
+
+ busy = false;
+ listen();
+}
+
+function stop(){
+ active = false;
+ busy = false;
+ if(recognition) recognition.abort();
+ speechSynthesis.cancel();
+ status.textContent = "Durduruldu";
+}
+</script>
+</body>
+</html>
