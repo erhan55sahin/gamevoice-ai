@@ -1,10 +1,10 @@
-
+  
 <!DOCTYPE html>
 <html lang="tr">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>GameVoice AI 3.0</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GameVoice AI 3.1</title>
 <style>
 body{
 background:#090f1c;
@@ -25,34 +25,39 @@ background:#0284c7;
 color:white;
 border:0;
 border-radius:12px;
-padding:15px;
-font-size:16px;
-margin:5px;
-max-width:95%;
+padding:14px;
+margin:6px;
+font-size:17px;
+max-width:100%;
 }
-small{color:#aab7ca}
+small{color:#aab8cc}
 </style>
 </head>
 <body>
 
-<h1>🎮 GameVoice AI 3.0</h1>
-<p>Play Beyond Language</p>
+<h1>🎮 GameVoice AI</h1>
+<p>VERSION 3.1 — Play Beyond Language</p>
 
 <div class="panel">
 🇬🇧 İngilizce → 🇹🇷 Türkçe
 </div>
 
 <div class="panel">
-<p>Türkçe ses seçimi</p>
-<select id="voice">
-<option value="">Varsayılan Türkçe ses</option>
+<p>Ses modu</p>
+<select id="mode">
+<option value="auto">Otomatik ses tahmini</option>
+<option value="male">Erkek sesi</option>
+<option value="female">Kadın sesi</option>
 </select>
-<br>
+<p>Erkek Türkçe sesi</p>
+<select id="male"></select>
+<p>Kadın Türkçe sesi</p>
+<select id="female"></select>
 <button onclick="testVoice()">🔊 Ses testi</button>
 </div>
 
-<button onclick="start()">🎙 Başlat</button>
-<button onclick="stop()">⏹ Durdur</button>
+<button onclick="start()">🎙️ Başlat</button>
+<button onclick="stop()">⏹️ Durdur</button>
 
 <p id="status">Çeviriye hazır</p>
 
@@ -67,161 +72,267 @@ small{color:#aab7ca}
 </div>
 
 <script>
-const SR=window.SpeechRecognition ||
+const $=id=>document.getElementById(id);
+const SR=window.SpeechRecognition||
 window.webkitSpeechRecognition;
 
 let active=false;
+let listening=false;
 let busy=false;
 let recognition;
-let listening=false;
-let session=0;
 let voices=[];
+let stream,ctx,analyser,timer;
+let pitches=[];
+let generation=0;
+let utterance;
 
-const el=id=>document.getElementById(id);
-const status=t=>el("status").textContent=t;
+function status(t){
+$('status').textContent=t;
+}
 
 function loadVoices(){
 voices=speechSynthesis.getVoices()
-.filter(v=>v.lang.toLowerCase().startsWith("tr"));
-const selected=el("voice").value;
-el("voice").replaceChildren(
-new Option("Varsayılan Türkçe ses","")
-);
+.filter(v=>v.lang.toLowerCase().startsWith('tr'));
+
+for(const id of ['male','female']){
+const el=$(id);
+const old=el.value;
+el.replaceChildren(new Option('Varsayılan', ''));
 voices.forEach((v,i)=>{
-el("voice").add(new Option(v.name,String(i)));
+el.add(new Option(v.name,i));
 });
-el("voice").value=selected;
+if(old)el.value=old;
+}
 }
 
 loadVoices();
 speechSynthesis.onvoiceschanged=loadVoices;
 
-function speak(text,done){
-const u=new SpeechSynthesisUtterance(text);
-u.lang="tr-TR";
-u.rate=1.12;
-const i=el("voice").value;
-if(i!=="" && voices[Number(i)]){
-u.voice=voices[Number(i)];
+async function setupPitch(){
+try{
+stream=await navigator.mediaDevices.getUserMedia({
+audio:true
+});
+ctx=new (window.AudioContext||
+window.webkitAudioContext)();
+await ctx.resume();
+analyser=ctx.createAnalyser();
+analyser.fftSize=2048;
+ctx.createMediaStreamSource(stream)
+.connect(analyser);
+
+const data=new Float32Array(2048);
+
+timer=setInterval(()=>{
+if(!listening||busy)return;
+analyser.getFloatTimeDomainData(data);
+let energy=0;
+for(const x of data)energy+=x*x;
+if(Math.sqrt(energy/data.length)<0.015)return;
+
+let best=0,lag=0;
+const min=Math.floor(ctx.sampleRate/320);
+const max=Math.floor(ctx.sampleRate/75);
+
+for(let k=min;k<=max;k++){
+let a=0,b=0,c=0;
+for(let i=0;i<data.length-k;i+=2){
+a+=data[i]*data[i+k];
+b+=data[i]*data[i];
+c+=data[i+k]*data[i+k];
 }
-u.onend=done;
-u.onerror=()=>{
-status("Seslendirme hatası");
-done();
+const score=a/Math.sqrt(b*c||1);
+if(score>best){
+best=score;
+lag=k;
+}
+}
+if(best>0.8&&lag){
+pitches.push(ctx.sampleRate/lag);
+if(pitches.length>60)pitches.shift();
+}
+},120);
+}catch(e){
+status('Otomatik ses analizi kullanılamıyor.');
+}
+}
+
+function releaseMic(){
+clearInterval(timer);
+if(stream)stream.getTracks().forEach(t=>t.stop());
+if(ctx)ctx.close().catch(()=>{});
+stream=null;
+ctx=null;
+}
+
+function chooseVoice(){
+const mode=$('mode').value;
+if(mode!=='auto')return mode;
+if(!pitches.length)return 'default';
+const sorted=[...pitches].sort((a,b)=>a-b);
+const hz=sorted[Math.floor(sorted.length/2)];
+return hz>=175?'female':'male';
+}
+
+function speak(text,type){
+return new Promise(resolve=>{
+let finished=false;
+let timeout;
+const done=()=>{
+if(finished)return;
+finished=true;
+clearTimeout(timeout);
+resolve();
 };
-speechSynthesis.speak(u);
+
+utterance=new SpeechSynthesisUtterance(text);
+utterance.lang='tr-TR';
+utterance.rate=1.12;
+
+if(type!=='default'){
+const selected=$(type).value;
+if(selected!==''){
+utterance.voice=voices[Number(selected)];
+}else{
+utterance.pitch=type==='male'?0.8:1.2;
+}
+}
+
+utterance.onend=done;
+utterance.onerror=done;
+timeout=setTimeout(()=>{
+speechSynthesis.cancel();
+done();
+},Math.max(8000,text.length*100));
+
+speechSynthesis.speak(utterance);
+});
 }
 
 function testVoice(){
-stop();
-speak("GameVoice AI ses testi başarılı.",()=>{});
+if(active)stop();
+speechSynthesis.cancel();
+speak('Merhaba, Türkçe ses testi başarılı.',
+$('mode').value==='male'?'male':'female');
 }
 
 function listen(){
-if(!active || busy || listening)return;
+if(!active||busy||listening)return;
 try{
 recognition.start();
-listening=true;
-status("🎙 Dinleniyor...");
 }catch(e){
-status("Mikrofon başlatılamadı");
-active=false;
+status('Mikrofon yeniden başlatılıyor...');
+setTimeout(listen,500);
 }
 }
 
-function start(){
+async function start(){
+if(active)return;
 if(!SR){
-status("Safari üzerinden açmayı deneyin.");
+status('Bu tarayıcı konuşma tanımayı desteklemiyor.');
 return;
 }
-stop();
-const current=++session;
-active=true;
 
+active=true;
+const token=++generation;
 recognition=new SR();
-recognition.lang="en-US";
+recognition.lang='en-US';
 recognition.continuous=false;
 recognition.interimResults=true;
 
+recognition.onstart=()=>{
+listening=true;
+pitches=[];
+status('🎙️ İngilizce dinleniyor...');
+};
+
 recognition.onresult=async e=>{
-if(current!==session || busy)return;
-let text="";
-let finalText="";
+let text='';
+let finalText='';
+
 for(let i=e.resultIndex;i<e.results.length;i++){
-text+=e.results[i][0].transcript+" ";
-if(e.results[i].isFinal){
-finalText+=e.results[i][0].transcript+" ";
+text+=e.results[i][0].transcript;
+if(e.results[i].isFinal)
+finalText+=e.results[i][0].transcript;
 }
-}
-el("original").textContent=text.trim();
-if(!finalText.trim())return;
+
+$('original').textContent=text;
+
+if(!finalText.trim()||busy)return;
 
 busy=true;
+const type=chooseVoice();
 recognition.stop();
-status("⚡ Çevriliyor...");
+status('⚡ Çevriliyor...');
 
 try{
-const url="https://api.mymemory.translated.net/get?q="+
-encodeURIComponent(finalText.trim())+
-"&langpair=en%7Ctr";
+const url='https://api.mymemory.translated.net/get?q='+
+encodeURIComponent(finalText)+
+'&langpair=en%7Ctr';
 
-const r=await fetch(url);
-const data=await r.json();
+const response=await fetch(url);
+const data=await response.json();
 
-if(current!==session)return;
-if(!r.ok || Number(data.responseStatus)!==200){
-throw new Error("Çeviri servisi hatası");
-}
+if(!active||token!==generation)return;
+if(Number(data.responseStatus)!==200)
+throw new Error('Çeviri servisi hatası');
 
-const decoder=document.createElement("textarea");
+const decoder=document.createElement('textarea');
 decoder.innerHTML=data.responseData.translatedText;
-const tr=decoder.value.replace(/\s+/g," ").trim();
+const translation=decoder.value;
 
-el("translated").textContent=tr;
-status("🔊 Türkçe seslendiriliyor...");
+$('translated').textContent=translation;
+status('🔊 Türkçe seslendiriliyor...');
 
-speak(tr,()=>{
-if(current!==session)return;
-busy=false;
-if(active)listen();
-});
+await speak(translation,type);
 
 }catch(e){
-if(current!==session)return;
+if(active&&token===generation)
+status('Çeviri hatası. Tekrar deneniyor.');
+}finally{
+if(token===generation){
 busy=false;
-status("Çeviri hatası. Tekrar başlatın.");
-active=false;
+pitches=[];
+if(active)setTimeout(listen,200);
+}
 }
 };
 
 recognition.onend=()=>{
-if(current!==session)return;
+if(token!==generation)return;
 listening=false;
-if(active && !busy){
-setTimeout(listen,150);
-}
+if(active&&!busy)setTimeout(listen,200);
 };
 
 recognition.onerror=e=>{
-if(current!==session)return;
-if(e.error==="no-speech" || e.error==="aborted")return;
+if(token!==generation)return;
+status('Mikrofon: '+e.error);
+if(['not-allowed','service-not-allowed',
+'audio-capture'].includes(e.error)){
 active=false;
-status("Mikrofon hatası: "+e.error);
+releaseMic();
+}
 };
 
+if($('mode').value==='auto'){
+await setupPitch();
+}
+if(!active||token!==generation){
+releaseMic();
+return;
+}
 listen();
 }
 
 function stop(){
-session++;
 active=false;
+generation++;
 busy=false;
 listening=false;
-if(recognition){
-try{recognition.abort()}catch(e){}
-}
+if(recognition)recognition.abort();
 speechSynthesis.cancel();
-status("Durduruldu");
+releaseMic();
+status('⏹️ Durduruldu');
 }
 </script>
 </body>
